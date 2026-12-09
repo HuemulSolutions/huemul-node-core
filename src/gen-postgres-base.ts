@@ -1,4 +1,5 @@
 /* eslint max-len: ["error", { "code": 400 }] */
+//version 1.0.3 2026-12-08 SRODRIGUEZ - VECTOR emite vector(N) con la dimensión declarada (antes generaba VECTOR(true|false), SQL inválido)
 //version 1.0.2 2026-08-16 SRODRIGUEZ - string sin columnLength vuelve a ser varchar(100)/varchar(50); rama text explícita
 //version 1.0.1 2023-01-04 SRODRIGUEZ
 /**
@@ -26,7 +27,9 @@ export function dataTypeToPostgres(dataType: string, length?: number, precision?
   } else if (dataType.toUpperCase() === "Date".toUpperCase() && (length ?? 0) > 0) {
     return `varchar(${length})`;
   } else if (dataType.toUpperCase() === "VECTOR".toUpperCase()) {
-    return `VECTOR(${length == 1024})`;
+    // pgvector: columnLength es la dimensión. Sin dimensión se emite `vector` a secas, que pgvector
+    // acepta (columna de dimensión libre). Requiere la extensión `vector` creada en la base.
+    return (length ?? 0) > 0 ? `vector(${length})` : "vector";
   } else if (dataType.toUpperCase() === "Time".toUpperCase()) {
     return "time";
   } else if (dataType.toUpperCase() === "timestamptz".toUpperCase()) {

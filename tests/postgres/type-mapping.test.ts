@@ -138,3 +138,16 @@ describe('dataTypeToPostgres — unknown type (passthrough)', () => {
     expect(dataTypeToPostgres('uuid')).toBe('uuid')
   })
 })
+
+describe('dataTypeToPostgres — VECTOR (pgvector)', () => {
+  it('emits vector(N) with the declared dimension', () => {
+    expect(dataTypeToPostgres('VECTOR', 512)).toBe('vector(512)')
+    expect(dataTypeToPostgres('vector', 1024)).toBe('vector(1024)')
+    expect(dataTypeToPostgres('Vector', 1536)).toBe('vector(1536)')
+  })
+
+  it('emits a dimensionless vector when no dimension is given', () => {
+    expect(dataTypeToPostgres('VECTOR')).toBe('vector')
+    expect(dataTypeToPostgres('VECTOR', 0)).toBe('vector')
+  })
+})

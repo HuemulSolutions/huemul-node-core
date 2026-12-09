@@ -1,4 +1,5 @@
 /* eslint max-len: ["error", { "code": 400 }] */
+//version 1.2.0 2026-12-08 SRODRIGUEZ - tipos de extensión (pgvector): el diff los reconoce por udt_name en vez de verlos como USER-DEFINED
 //version 1.1.0 2026-10-23 SRODRIGUEZ - defaults: el diff pone el default declarado a las columnas que existen sin default (SET DEFAULT) y el CREATE da a las NOT NULL el mismo default que el ADD COLUMN
 //version 1.0.3 2026-08-16 SRODRIGUEZ - bucket narrowing: los cambios que reducen capacidad no se aplican sin applyNarrowingChanges
 //version 1.0.2 2026-08-03 SRODRIGUEZ - escape de identificadores y literales + validación de identificadores y tipos
@@ -13,6 +14,11 @@ import { IHuemulColumnDef } from "./interfaces/interface-huemul-column-def";
 export interface ISchemaColumn {
   columnName: string,
   dataType: string,
+  /**
+   * nombre interno del tipo (information_schema.udt_name). Es lo que identifica a los tipos de
+   * extensión como pgvector, que en data_type aparecen todos como "USER-DEFINED".
+   */
+  udtName?: string | null,
   characterMaximumLength: number | null,
   numericPrecision: number | null,
   numericScale: number | null,
@@ -246,7 +252,11 @@ export function canonicalFromColumnDef(col: IHuemulColumnDef): ICanonicalType {
  * @return {ICanonicalType}
  */
 export function canonicalFromInformationSchema(row: ISchemaColumn): ICanonicalType {
-  const base = normalizeBase((row.dataType ?? "").trim().toLowerCase());
+  const dataType = (row.dataType ?? "").trim().toLowerCase();
+  const udtName = (row.udtName ?? "").trim().toLowerCase();
+  // Un tipo de extensión (pgvector) se reporta como "USER-DEFINED": su nombre real viene en udt_name.
+  // La dimensión de un vector no está en information_schema, así que solo se compara el tipo base.
+  const base = normalizeBase(dataType === "user-defined" && udtName.length > 0 ? udtName : dataType);
   const result: ICanonicalType = {base};
   if (base === "character varying" && row.characterMaximumLength != null) {
     result.length = row.characterMaximumLength;
@@ -315,7 +325,7 @@ export function isNarrowingChange(expected: ICanonicalType, actual: ICanonicalTy
  * @return {string}
  */
 export function informationSchemaColumnsSql(tableName: string): string {
-  return `SELECT column_name AS "columnName", data_type AS "dataType", ` +
+  return `SELECT column_name AS "columnName", data_type AS "dataType", udt_name AS "udtName", ` +
     `character_maximum_length AS "characterMaximumLength", numeric_precision AS "numericPrecision", ` +
     `numeric_scale AS "numericScale", is_nullable AS "isNullable", column_default AS "columnDefault" ` +
     `FROM information_schema.columns ` +
@@ -342,9 +352,12 @@ export function toSchemaColumn(row: Record<string, unknown>): ISchemaColumn {
   const get = (a: string, b: string): unknown => (row[a] !== undefined ? row[a] : row[b]);
   const nullable = get("isNullable", "is_nullable");
   const columnDefault = get("columnDefault", "column_default");
+  const udtName = get("udtName", "udt_name");
   return {
     columnName: String(get("columnName", "column_name") ?? ""),
     dataType: String(get("dataType", "data_type") ?? ""),
+    // solo se agrega si el runner lo trae: una fila sin udt_name queda igual que antes
+    ...(udtName == null ? {} : {udtName: String(udtName)}),
     characterMaximumLength: numOrNull(get("characterMaximumLength", "character_maximum_length")),
     numericPrecision: numOrNull(get("numericPrecision", "numeric_precision")),
     numericScale: numOrNull(get("numericScale", "numeric_scale")),
@@ -354,11 +367,21 @@ export function toSchemaColumn(row: Record<string, unknown>): ISchemaColumn {
 }
 
 /**
+ * true si el texto trae contenido.
+ * @param {string | null | undefined} v
+ * @return {boolean}
+ */
+function isNotEmptyText(v: string | null | undefined): boolean {
+  return v != null && String(v).trim().length > 0;
+}
+
+/**
  * Descripción legible del tipo real de una columna (para el reporte).
  * @param {ISchemaColumn} row
  * @return {string}
  */
 function describeActual(row: ISchemaColumn): string {
+  if ((row.dataType ?? "").toUpperCase() === "USER-DEFINED" && isNotEmptyText(row.udtName)) return String(row.udtName);
   if (row.characterMaximumLength != null) return `${row.dataType}(${row.characterMaximumLength})`;
   if (row.numericPrecision != null) return `${row.dataType}(${row.numericPrecision},${row.numericScale ?? 0})`;
   return row.dataType;
