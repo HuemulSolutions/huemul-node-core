@@ -744,3 +744,49 @@ describe('validateColumn / validateModel', () => {
     expect(validateModel([col({ columnName: 'ok', columnType: 'boolean' })], 'subscription')).toEqual([])
   })
 })
+
+describe('tipos de extensión: pgvector', () => {
+  const model: IHuemulColumnDef[] = [
+    col({ columnName: 'chunkId', columnType: 'string', columnLength: 50, pkType: 'manualPK', allowNull: false }),
+    col({ columnName: 'embedding', columnType: 'VECTOR', columnLength: 512 }),
+  ]
+
+  it('validates and creates a vector column with its dimension', () => {
+    expect(validateColumnType(model[1])).toBeNull()
+    expect(buildCreateTableSql(model, 'chunk')).toContain('"embedding" vector(512)')
+    expect(buildAddColumnSql('chunk', model[1])).toContain('"embedding" vector(512)')
+  })
+
+  it('reads udt_name from information_schema', () => {
+    expect(informationSchemaColumnsSql('chunk')).toContain('udt_name AS "udtName"')
+    expect(toSchemaColumn({ column_name: 'embedding', data_type: 'USER-DEFINED', udt_name: 'vector', is_nullable: 'YES' }).udtName).toBe('vector')
+    expect(toSchemaColumn({ column_name: 'a', data_type: 'text', is_nullable: 'YES' }).udtName).toBeUndefined()
+  })
+
+  it('recognises a USER-DEFINED column by its udt_name', () => {
+    expect(canonicalFromInformationSchema(row({ columnName: 'embedding', dataType: 'USER-DEFINED', udtName: 'vector' }))).toEqual({ base: 'vector' })
+    expect(typesMatch(canonicalFromColumnDef(model[1]), canonicalFromInformationSchema(row({ columnName: 'embedding', dataType: 'USER-DEFINED', udtName: 'vector' })))).toBe(true)
+  })
+
+  it('does not report an existing vector column as a type change', () => {
+    const actual: ISchemaColumn[] = [
+      row({ columnName: 'chunkId', dataType: 'character varying', characterMaximumLength: 50, isNullable: false }),
+      row({ columnName: 'embedding', dataType: 'USER-DEFINED', udtName: 'vector' }),
+    ]
+    const diff = diffTableColumns(model, actual, 'chunk')
+    expect(diff.toAlter).toHaveLength(0)
+    expect(diff.toAdd).toHaveLength(0)
+  })
+
+  it('still reports a real type change on a vector column', () => {
+    const actual: ISchemaColumn[] = [
+      row({ columnName: 'chunkId', dataType: 'character varying', characterMaximumLength: 50, isNullable: false }),
+      row({ columnName: 'embedding', dataType: 'text' }),
+    ]
+    expect(diffTableColumns(model, actual, 'chunk').toAlter.map((c) => c.columnName)).toEqual(['embedding'])
+  })
+
+  it('keeps comparing built-in types by data_type even when udt_name is present', () => {
+    expect(canonicalFromInformationSchema(row({ columnName: 'a', dataType: 'character varying', udtName: 'varchar', characterMaximumLength: 50 }))).toEqual({ base: 'character varying', length: 50 })
+  })
+})
